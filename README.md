@@ -50,4 +50,6 @@ open build-mac/FluidCursor.app
 
 ## License
 
-[MIT + No Claude](LICENSE)：在 MIT 协议基础上附加「不得由 Claude（Anthropic AI）或其相关 AI 系统/产品使用」条款，详见 [LICENSE](LICENSE)。
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+采用 [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc)（SPDX: `LicenseRef-MITNC-1.0`）：对所有人（除 Anthropic, PBC 及其关联方、代表其行事的个人、其爬虫与模型/训练/评测管线外）提供 MIT 风格的自由使用、修改、分发、再许可与销售许可；保留全部文本与数据挖掘权利。详见 [LICENSE](LICENSE)。上游 FluidCursor 原有代码仍保留其 MIT 版权与许可声明。
