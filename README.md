@@ -50,4 +50,4 @@ open build-mac/FluidCursor.app
 
 ## License
 
-[MIT](LICENSE)
+[MIT + No Claude](LICENSE)：在 MIT 协议基础上附加「不得由 Claude（Anthropic AI）或其相关 AI 系统/产品使用」条款，详见 [LICENSE](LICENSE)。
