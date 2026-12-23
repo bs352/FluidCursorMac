@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <iomanip>
+#include <filesystem>
 
 namespace fc {
 
@@ -144,12 +145,11 @@ bool ExtractJsonStringArray(const std::string& json, const std::string& key, std
     return true;
 }
 
-bool GetFileLastWriteTime(const std::wstring& path, FILETIME& ft) {
-    WIN32_FILE_ATTRIBUTE_DATA data{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) {
-        return false;
-    }
-    ft = data.ftLastWriteTime;
+bool GetFileLastWriteTime(const std::wstring& path, std::filesystem::file_time_type& ft) {
+    std::error_code ec;
+    auto t = std::filesystem::last_write_time(std::filesystem::path(path), ec);
+    if (ec) return false;
+    ft = t;
     return true;
 }
 
@@ -364,11 +364,11 @@ void ConfigManager::TouchWriteTime() {
 }
 
 bool ConfigManager::Load() {
-    std::ifstream ifs(path_);
+    std::ifstream ifs{ std::filesystem::path(path_) };
     if (!ifs.is_open()) {
         // A locked or unreadable file is not an invitation to truncate it.
-        if (GetFileAttributesW(path_.c_str()) == INVALID_FILE_ATTRIBUTES &&
-            GetLastError() == ERROR_FILE_NOT_FOUND) {
+        std::error_code ec;
+        if (!std::filesystem::exists(std::filesystem::path(path_), ec) && !ec) {
             Save();
             TouchWriteTime();
         }
@@ -444,6 +444,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.directionalRecovery = true;
 }
 
+#ifdef _WIN32
 bool ConfigManager::ParseHotkeySpec(const std::string& spec, UINT& outMods, UINT& outVk) {
     outMods = 0;
     outVk = 0;
@@ -480,27 +481,39 @@ bool ConfigManager::ParseHotkeySpec(const std::string& spec, UINT& outMods, UINT
     outMods |= MOD_NOREPEAT;
     return true;
 }
+#endif
 
 COLORREF ConfigManager::ParseHexToColorRef(const std::string& hex, COLORREF fallback) {
     float r = 0, g = 0, b = 0;
     if (!ParseHexRGB(hex, r, g, b)) return fallback;
-    BYTE rb = static_cast<BYTE>(std::clamp(std::lround(r * 255.0f), 0L, 255L));
-    BYTE gb = static_cast<BYTE>(std::clamp(std::lround(g * 255.0f), 0L, 255L));
-    BYTE bb = static_cast<BYTE>(std::clamp(std::lround(b * 255.0f), 0L, 255L));
-    return RGB(rb, gb, bb);
+    unsigned rb = static_cast<unsigned>(std::clamp(std::lround(r * 255.0f), 0L, 255L));
+    unsigned gb = static_cast<unsigned>(std::clamp(std::lround(g * 255.0f), 0L, 255L));
+    unsigned bb = static_cast<unsigned>(std::clamp(std::lround(b * 255.0f), 0L, 255L));
+#ifdef _WIN32
+    return RGB(static_cast<BYTE>(rb), static_cast<BYTE>(gb), static_cast<BYTE>(bb));
+#else
+    return (static_cast<unsigned>(rb)) | (static_cast<unsigned>(gb) << 8) | (bb << 16);
+#endif
 }
 
 std::string ConfigManager::ColorRefToHex(COLORREF color) {
     char buf[16]{};
+#ifdef _WIN32
     std::snprintf(buf, sizeof(buf), "#%02X%02X%02X",
                   static_cast<unsigned>(GetRValue(color)),
                   static_cast<unsigned>(GetGValue(color)),
                   static_cast<unsigned>(GetBValue(color)));
+#else
+    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X",
+                  static_cast<unsigned>(color & 0xFF),
+                  static_cast<unsigned>((color >> 8) & 0xFF),
+                  static_cast<unsigned>((color >> 16) & 0xFF));
+#endif
     return std::string(buf);
 }
 
 bool ConfigManager::Save() const {
-    std::ofstream ofs(path_, std::ios::trunc);
+    std::ofstream ofs{ std::filesystem::path(path_), std::ios::trunc };
     if (!ofs.is_open()) return false;
     ofs << std::fixed << std::setprecision(2);
     ofs << "{\n";
@@ -546,9 +559,9 @@ bool ConfigManager::Save() const {
 }
 
 bool ConfigManager::PollHotReload() {
-    FILETIME ft{};
+    std::filesystem::file_time_type ft{};
     if (!GetFileLastWriteTime(path_, ft)) return false;
-    if (!hasWriteTime_ || CompareFileTime(&ft, &lastWriteTime_) != 0) {
+    if (!hasWriteTime_ || ft != lastWriteTime_) {
         lastWriteTime_ = ft;
         hasWriteTime_ = true;
         return Load();

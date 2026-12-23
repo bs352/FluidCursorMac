@@ -1,5 +1,6 @@
 # Build outputs & binaries (distributed via GitHub Releases)
 build/
+build-mac/
 *.exe
 *.obj
 *.pdb

@@ -3,9 +3,18 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <filesystem>
+#ifdef _WIN32
 #include <Windows.h>
+#else
+using UINT = unsigned int;
+#endif
 
 namespace fc {
+
+#ifndef _WIN32
+using COLORREF = std::uint32_t; // 0x00BBGGRR, same packing as Win32 RGB()
+#endif
 
 inline constexpr const wchar_t* kAppVersionW = L"1.6.0";
 inline constexpr const char* kAppVersionA = "1.6.0";
@@ -125,14 +134,16 @@ public:
     static void ClampConfig(AppConfig& cfg);
     static COLORREF ParseHexToColorRef(const std::string& hex, COLORREF fallback);
     static std::string ColorRefToHex(COLORREF color);
+#ifdef _WIN32
     static bool ParseHotkeySpec(const std::string& spec, UINT& outMods, UINT& outVk);
+#endif
 
 private:
     void TouchWriteTime();
 
     std::wstring path_;
     AppConfig config_;
-    FILETIME lastWriteTime_{};
+    std::filesystem::file_time_type lastWriteTime_{};
     bool hasWriteTime_ = false;
 };
 

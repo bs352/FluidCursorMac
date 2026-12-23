@@ -1,7 +1,7 @@
 #pragma once
 
 #include "config.h"
-#include "cursor_guard.h"
+#include "cursor_types.h"
 #include <deque>
 #include <random>
 #include <vector>
