@@ -632,7 +632,7 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
             if (_platform) _platform->RequestAccessibility();
             return;
         case kCmdCheckUpdates: {
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/lyfiiu/FluidCursor/releases/latest"]];
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/bs352/FluidCursorMac/releases/latest"]];
             return;
         }
         case kCmdExit:
