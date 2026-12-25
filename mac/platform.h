@@ -29,6 +29,9 @@ public:
 
     void ScreensDidChange();
 
+    // Re-assert overlay windows above all other windows (space/app switches).
+    void ReassertTopmost();
+
     // Ask macOS for Accessibility permission (enables I-beam / hand detection).
     void RequestAccessibility();
 

@@ -234,7 +234,7 @@ static const CheckDef kChecks[] = {
 // App delegate
 // ---------------------------------------------------------------------------
 
-@interface AppDelegate : NSObject <NSApplicationDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 - (void)applyConfig:(AppConfig)cfg save:(BOOL)save;
 - (void)setEnabled:(BOOL)enabled;
 - (void)openSettings;
@@ -260,7 +260,13 @@ static const CheckDef kChecks[] = {
 }
 @property (nonatomic, strong) NSStatusItem* statusItem;
 @property (nonatomic, strong) NSMenu* statusMenu;
+@property (nonatomic, strong) NSMenu* presetsMenu;
+@property (nonatomic, strong) NSMenu* stylesMenu;
+@property (nonatomic, strong) NSMenu* trailsMenu;
+@property (nonatomic, strong) NSMenu* autoHideMenu;
+@property (nonatomic, strong) NSMenu* effectsMenu;
 @property (nonatomic, strong) FCSettingsWindow* settings;
+@property (nonatomic, strong) id<NSObject> activityToken;
 @end
 
 static AppDelegate* gAppDelegate = nil;
@@ -292,6 +298,23 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     (void)notification;
     gAppDelegate = self;
+
+    // Single instance: a second launch asks the running instance to open its
+    // settings window and exits (duplicate overlays would fight over window
+    // ordering and cursor visibility).
+    NSString* bundleID = [NSBundle mainBundle].bundleIdentifier ?: @"com.fluidcursor.mac";
+    for (NSRunningApplication* other in [NSRunningApplication runningApplicationsWithBundleIdentifier:bundleID]) {
+        if (other.processIdentifier != getpid() && !other.terminated) {
+            [[NSDistributedNotificationCenter defaultCenter]
+                postNotificationName:@"com.fluidcursor.mac.openSettings" object:nil];
+            [NSApp terminate:nil];
+            return;
+        }
+    }
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self
+                                                      selector:@selector(remoteOpenSettings:)
+                                                          name:@"com.fluidcursor.mac.openSettings"
+                                                        object:nil];
 
     _enabled = true;
     _hkToggleRef = nullptr;
@@ -328,6 +351,18 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     [nc addObserver:self selector:@selector(willTerminate:)
                name:NSApplicationWillTerminateNotification object:nil];
 
+    // Space switches / app activations can demote the overlay behind other
+    // windows on macOS; re-assert topmost order on those transitions.
+    NSNotificationCenter* wsnc = [NSWorkspace sharedWorkspace].notificationCenter;
+    [wsnc addObserver:self selector:@selector(reassertTopmost:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
+    [wsnc addObserver:self selector:@selector(reassertTopmost:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+    [wsnc addObserver:self selector:@selector(reassertTopmost:) name:NSWorkspaceDidWakeNotification object:nil];
+
+    // This overlay is never the frontmost app; keep App Nap from throttling
+    // its timers/rendering while it sits in the background.
+    self.activityToken = [[NSProcessInfo processInfo] beginActivityWithOptions:(NSActivityUserInitiated | NSActivityLatencyCritical)
+                                                                         reason:@"FluidCursor overlay rendering"];
+
     // Config hot reload (editing config.json by hand or via "打开配置文件").
     _reloadTimer = [NSTimer timerWithTimeInterval:0.8 target:self selector:@selector(pollReload:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_reloadTimer forMode:NSRunLoopCommonModes];
@@ -340,11 +375,33 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
 - (void)applicationWillTerminate:(NSNotification*)notification {
     (void)notification;
     if (_platform) _platform->Shutdown();
+    if (self.activityToken) {
+        [[NSProcessInfo processInfo] endActivity:self.activityToken];
+        self.activityToken = nil;
+    }
 }
 
 - (void)willTerminate:(NSNotification*)n {
     (void)n;
     if (_platform) _platform->Shutdown();
+}
+
+- (void)remoteOpenSettings:(NSNotification*)n {
+    (void)n;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self openSettings];
+    });
+}
+
+- (void)reassertTopmost:(NSNotification*)n {
+    (void)n;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_platform) self->_platform->ReassertTopmost();
+    });
+    // The Space / Mission Control transition animates; raise again once it settles.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self->_platform) self->_platform->ReassertTopmost();
+    });
 }
 
 - (void)screensDidChange:(NSNotification*)n {
@@ -383,11 +440,13 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     button.toolTip = @"FluidCursor";
 
     NSMenu* menu = [[NSMenu alloc] initWithTitle:@"FluidCursor"];
+    menu.delegate = self;
     [self addItemToMenu:menu title:@"启用动态指针特效" tag:kCmdToggleEnable key:@""];
     [self addItemToMenu:menu title:@"打开设置…" tag:kCmdOpenSettings key:@","];
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenu* presets = [self submenuInMenu:menu title:@"颜色主题"];
+    self.presetsMenu = presets;
     [self addItemToMenu:presets title:@"极简雾白" tag:kCmdPresetMist key:@""];
     [self addItemToMenu:presets title:@"Skydive 冰蓝清透" tag:kCmdPresetSkydive key:@""];
     [self addItemToMenu:presets title:@"墨曜暗灰" tag:kCmdPresetObsidian key:@""];
@@ -396,6 +455,7 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     [self addItemToMenu:presets title:@"自定义配色 (HEX)" tag:kCmdPresetCustom key:@""];
 
     NSMenu* styles = [self submenuInMenu:menu title:@"指针样式"];
+    self.stylesMenu = styles;
     [self addItemToMenu:styles title:@"Skydive 圆角无柄" tag:kCmdStyleSkydive key:@""];
     [self addItemToMenu:styles title:@"经典带柄锐角" tag:kCmdStyleClassic key:@""];
     [self addItemToMenu:styles title:@"osu! 圆环准星" tag:kCmdStyleOsu key:@""];
@@ -403,6 +463,7 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     [self addItemToMenu:styles title:@"极简纸飞机" tag:kCmdStylePaperPlane key:@""];
 
     NSMenu* trails = [self submenuInMenu:menu title:@"拖尾风格"];
+    self.trailsMenu = trails;
     [self addItemToMenu:trails title:@"液态彗星流光" tag:kCmdTrailComet key:@""];
     [self addItemToMenu:trails title:@"霓虹辉光丝带" tag:kCmdTrailNeon key:@""];
     [self addItemToMenu:trails title:@"osu! 光点尾迹" tag:kCmdTrailBeads key:@""];
@@ -410,12 +471,14 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     [self addItemToMenu:trails title:@"流体虹彩涡流" tag:kCmdTrailFluid key:@""];
 
     NSMenu* autoHide = [self submenuInMenu:menu title:@"静止自动隐藏"];
+    self.autoHideMenu = autoHide;
     [self addItemToMenu:autoHide title:@"关闭" tag:kCmdAutoHideOff key:@""];
     [self addItemToMenu:autoHide title:@"2 秒" tag:kCmdAutoHide2 key:@""];
     [self addItemToMenu:autoHide title:@"5 秒" tag:kCmdAutoHide5 key:@""];
     [self addItemToMenu:autoHide title:@"10 秒" tag:kCmdAutoHide10 key:@""];
 
     NSMenu* effects = [self submenuInMenu:menu title:@"高速特效与行为"];
+    self.effectsMenu = effects;
     [self addItemToMenu:effects title:@"速度分级配色" tag:kCmdToggleSpeedColors key:@""];
     [self addItemToMenu:effects title:@"空间斩击" tag:kCmdToggleSlash key:@""];
     [self addItemToMenu:effects title:@"火花粒子" tag:kCmdToggleSparks key:@""];
@@ -461,13 +524,18 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
     item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
+- (void)menuWillOpen:(NSMenu*)menu {
+    [self syncMenuStates];
+}
+
 - (void)syncMenuStates {
     if (!self.statusMenu) return;
     const AppConfig& cfg = _configMgr->Get();
     NSMenu* m = self.statusMenu;
     [[m itemWithTag:kCmdToggleEnable] setState:_enabled ? NSControlStateValueOn : NSControlStateValueOff];
 
-    NSMenu* presets = [m itemWithTag:kCmdPresetMist].menu;
+    // NSMenu's itemWithTag: does not search submenus, so use the stored refs.
+    NSMenu* presets = self.presetsMenu;
     for (NSInteger t = kCmdPresetMist; t <= kCmdPresetInvert; ++t) {
         NSMenuItem* it = [presets itemWithTag:t];
         ThemePreset p = ThemePreset::Mist;
@@ -481,21 +549,21 @@ static OSStatus HotkeyEventHandler(EventHandlerCallRef, EventRef event, void*) {
         }
         it.state = (cfg.preset == p) ? NSControlStateValueOn : NSControlStateValueOff;
     }
-    NSMenu* styles = [m itemWithTag:kCmdStyleSkydive].menu;
+    NSMenu* styles = self.stylesMenu;
     for (NSInteger t = kCmdStyleSkydive; t <= kCmdStylePaperPlane; ++t) {
         [styles itemWithTag:t].state = (static_cast<int>(cfg.cursorStyle) == (t - kCmdStyleSkydive)) ? NSControlStateValueOn : NSControlStateValueOff;
     }
-    NSMenu* trails = [m itemWithTag:kCmdTrailComet].menu;
+    NSMenu* trails = self.trailsMenu;
     for (NSInteger t = kCmdTrailComet; t <= kCmdTrailFluid; ++t) {
         [trails itemWithTag:t].state = (static_cast<int>(cfg.trailStyle) == (t - kCmdTrailComet)) ? NSControlStateValueOn : NSControlStateValueOff;
     }
-    NSMenu* autoHide = [m itemWithTag:kCmdAutoHideOff].menu;
+    NSMenu* autoHide = self.autoHideMenu;
     [self setCheck:kCmdAutoHideOff in:autoHide on:cfg.autoHideDelaySec < 0.05f];
     [self setCheck:kCmdAutoHide2 in:autoHide on:std::abs(cfg.autoHideDelaySec - 2.0f) < 0.05f];
     [self setCheck:kCmdAutoHide5 in:autoHide on:std::abs(cfg.autoHideDelaySec - 5.0f) < 0.05f];
     [self setCheck:kCmdAutoHide10 in:autoHide on:std::abs(cfg.autoHideDelaySec - 10.0f) < 0.05f];
 
-    NSMenu* effects = [m itemWithTag:kCmdToggleSpeedColors].menu;
+    NSMenu* effects = self.effectsMenu;
     [self setCheck:kCmdToggleSpeedColors in:effects on:cfg.speedColors];
     [self setCheck:kCmdToggleSlash in:effects on:cfg.slashEffect];
     [self setCheck:kCmdToggleSparks in:effects on:cfg.sparkParticles];

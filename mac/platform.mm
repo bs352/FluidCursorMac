@@ -191,12 +191,19 @@ struct MacPlatform::Impl {
     CursorShape prevShape = CursorShape::Arrow;
 
     double lastAxTrustCheck = -10.0;
+    double lastRaiseSec = -10.0;
     double lastFrontCheck = -10.0;
     bool frontDisabled = false;
 
     FCTickDriver* driver = nil;
 
     NSView* AnyView() const { return screens.empty() ? nil : screens[0].view; }
+
+    void RaiseOverlays() {
+        for (auto& s : screens) {
+            if (s.window) [s.window orderFrontRegardless];
+        }
+    }
 
     ScreenEntry* ScreenAt(CGPoint q) {
         for (auto& s : screens) {
@@ -256,7 +263,10 @@ struct MacPlatform::Impl {
                                                         styleMask:NSWindowStyleMaskBorderless
                                                           backing:NSBackingStoreBuffered
                                                             defer:NO];
-            win.level = NSScreenSaverWindowLevel;
+            // Sit just under the system cursor layer so nothing drawn by other
+            // apps or system UI (menus, Spotlight, fullscreen players at
+            // screenSaver level, etc.) can cover the custom pointer.
+            win.level = static_cast<NSWindowLevel>(CGWindowLevelForKey(kCGCursorWindowLevelKey) - 1);
             win.opaque = NO;
             win.backgroundColor = [NSColor clearColor];
             win.hasShadow = NO;
@@ -266,11 +276,14 @@ struct MacPlatform::Impl {
             win.excludedFromWindowsMenu = YES;
             win.hidesOnDeactivate = NO;
             win.animationBehavior = NSWindowAnimationBehaviorNone;
+            // Stationary (and NOT Transient — mutually exclusive; Transient
+            // is hidden by Exposé/Show Desktop) keeps the overlay visible and
+            // pinned during Mission Control and Show Desktop.
             win.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                      NSWindowCollectionBehaviorStationary |
                                      NSWindowCollectionBehaviorFullScreenAuxiliary |
                                      NSWindowCollectionBehaviorIgnoresCycle |
-                                     NSWindowCollectionBehaviorTransient;
+                                     NSWindowCollectionBehaviorCanJoinAllApplications;
             win.sharingType = cfg.excludeFromCapture ? NSWindowSharingNone : NSWindowSharingReadOnly;
 
             FCOverlayView* view = [[FCOverlayView alloc] initWithFrame:NSMakeRect(0, 0, b.size.width, b.size.height)];
@@ -447,6 +460,11 @@ bool MacPlatform::Enabled() const {
     return impl_ ? impl_->enabled : false;
 }
 
+void MacPlatform::ReassertTopmost() {
+    if (!impl_ || !impl_->initialized) return;
+    impl_->RaiseOverlays();
+}
+
 void MacPlatform::ScreensDidChange() {
     if (!impl_ || !impl_->initialized) return;
     [impl_->driver stop];
@@ -466,6 +484,14 @@ void MacPlatform::RequestAccessibility() {
 bool MacPlatform::Tick(double now) {
     if (!impl_ || !impl_->initialized || impl_->screens.empty()) return false;
     Impl& I = *impl_;
+
+    // macOS can demote the overlay below other windows after Space switches,
+    // app activations or Mission Control; re-assert topmost order periodically
+    // (event-driven re-asserts also arrive via ReassertTopmost()).
+    if (now - I.lastRaiseSec >= 1.0) {
+        I.lastRaiseSec = now;
+        I.RaiseOverlays();
+    }
 
     // Refresh Accessibility trust occasionally (user may grant it while running).
     if (now - I.lastAxTrustCheck > 2.0) {
