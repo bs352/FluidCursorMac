@@ -101,6 +101,7 @@ struct CgsCursorBridge {
     int conn = 0;
     NSCursor* transparent = nil;
     bool backgroundSet = false;
+    bool hiddenApplied = false;
 
     void Ensure() {
         if (transparent) return;
@@ -119,10 +120,24 @@ struct CgsCursorBridge {
                 backgroundSet = true;
             }
         }
+        // Primary: hide the cursor itself. Unlike setting a transparent image,
+        // the hidden flag is not undone by other apps updating their cursor
+        // while the pointer moves over controls — which caused the system
+        // pointer to flicker through between our per-frame re-applies.
+        if (!hiddenApplied) {
+            [NSCursor hide];
+            hiddenApplied = true;
+        }
+        // Fallback in case the hide flag is ignored: keep flushing the
+        // transparent cursor image every frame.
         [transparent set];
     }
 
     void Restore() {
+        if (hiddenApplied) {
+            [NSCursor unhide];
+            hiddenApplied = false;
+        }
         if (backgroundSet && setProp) {
             setProp(conn, conn, CFSTR("SetsCursorInBackground"), kCFBooleanFalse);
             backgroundSet = false;

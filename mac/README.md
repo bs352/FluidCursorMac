@@ -27,7 +27,7 @@ open build-mac/FluidCursor.app
 | Direct3D 11 + DirectComposition 全屏叠层 | 每块屏幕一个 `NSWindow`（`NSScreenSaverWindowLevel`、`ignoresMouseEvents`、`CanJoinAllSpaces`），`CAMetalLayer` + Metal 管线（预乘 alpha、相同 constant buffer 布局） |
 | HLSL 着色器 | `mac/shaders_msl.h`，启动时用 `newLibraryWithSource` 运行时编译 |
 | `GetCursorPos` / RawInput | `CGEventCreate(NULL)` + `CGEventGetLocation` 每帧轮询；`NSEvent.pressedMouseButtons` 检测按下/抬起 |
-| `SetSystemCursor` 隐藏系统指针 | 仅用 CoreGraphics 连接属性 `SetsCursorInBackground`（`dlsym` 调用 `CGSMainConnectionID`/`CGSSetConnectionProperty`）让后台进程可驱动系统光标，每帧 `set` 一张全透明 `NSCursor`（其他 App 悬停时会重设光标，所以需要续设）。隐藏状态属于本进程连接，正常退出/被杀（含 SIGTERM）后系统自动恢复；正常退出路径另外 `[NSCursor arrowCursor] set` |
+| `SetSystemCursor` 隐藏系统指针 | 仅用 CoreGraphics 连接属性 `SetsCursorInBackground`（`dlsym` 调用 `CGSMainConnectionID`/`CGSSetConnectionProperty`）让后台进程可驱动系统光标，配合 `[NSCursor hide]` 隐藏光标（避免其他 App 悬停重设光标导致系统指针闪烁），并每帧 `set` 一张全透明 `NSCursor` 作为兜底。隐藏状态属于本进程连接，正常退出/被杀（含 SIGTERM）后系统自动恢复；正常退出路径另外 `[NSCursor arrowCursor] set` |
 | 指针形状识别 | 通过 Accessibility 命中测试（`AXUIElementCopyElementAtPosition`）识别文本输入 (I-Beam) / 链接 (Hand/Grabbing)；需在「系统设置 → 隐私与安全性 → 辅助功能」授权（菜单栏「辅助功能权限…」触发授权弹窗）。未授权时恒为箭头 |
 | Win32 设置窗口 / 托盘菜单 | AppKit 设置窗口（`NSStackView` 表驱动滑块/开关/下拉）+ `NSStatusItem` 菜单（当前选中项显示勾选：启用开关、主题/指针/拖尾/自动隐藏各选其一、高速特效开关，`menuWillOpen:` 时刷新） |
 | 窗口置顶 / 显示桌面 | 叠层窗口层级 `kCGCursorWindowLevel - 1`；`collectionBehavior` 用 `CanJoinAllSpaces + Stationary + FullScreenAuxiliary + IgnoresCycle + CanJoinAllApplications`（`Stationary` 与 `Transient` 互斥，去掉 `Transient` 以免被 Exposé/显示桌面隐藏）；Space 切换/应用激活/唤醒时及每秒 `orderFrontRegardless` 重新置顶；启动 App Nap 抑制断言；单实例（二次启动会唤起已运行实例的设置窗口） |
